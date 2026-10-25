@@ -42,6 +42,8 @@ const readBody = (req) =>
 // Quais configuracoes pedem que a IA / a voz sejam recarregadas quando mudam
 const AI_KEYS = new Set(['AI_PROVIDER', 'OLLAMA_URL', 'OLLAMA_MODEL', 'OLLAMA_NUM_CTX', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL', 'GEMINI_API_KEY', 'GEMINI_MODEL']);
 const VOICE_KEYS = new Set(['TTS_PROVIDER', 'VOICE_REFERENCE_WAV', 'VOICE_AUTOSTART', 'XTTS_URL', 'CHATTERBOX_URL', 'COQUI_TOS_AGREED']);
+// mudou algo da voz por API: o erro antigo ja nao vale (o proximo teste/fala diz se resolveu)
+const API_VOICE_KEYS = /^(TTS_PROVIDER|OPENAI_API_KEY|OPENAI_TTS_|GEMINI_API_KEY|GEMINI_TTS_|ELEVENLABS_)/;
 
 const PERSONA_PRIVATE = path.join(cfg.PRIVATE_DIR, 'persona.md');
 const PERSONA_DEFAULT = path.join(cfg.ROOT, 'config', 'persona.md');
@@ -94,8 +96,8 @@ async function handle(req, res) {
       tiktok: monitor.state,
       godot: bridge.connected,
       speech: speech.status(),
-      ia: { provider: ai.providerLabel(), model: ai.modelName(), ready: ai.isWarm() },
-      voice: { provider: cfg.TTS_PROVIDER, ready: voiceService.isReady() },
+      ia: { provider: ai.providerLabel(), model: ai.modelName(), ...ai.health() },
+      voice: { provider: cfg.TTS_PROVIDER, ready: voiceService.isReady(), error: tts.isApiVoice() ? tts.health().error : '' },
       top: scoring.top(),
       events: log.stats(),
       uptime: Math.round(process.uptime()),
@@ -134,6 +136,7 @@ async function handle(req, res) {
     if (errors.length) return json(res, 400, { ok: false, errors });
     if (changed.length) log.ok('config', `configurações salvas: ${changed.join(', ')}`);
     if (changed.some((k) => AI_KEYS.has(k))) ai.warmup();
+    if (changed.some((k) => API_VOICE_KEYS.test(k))) tts.resetHealth();
     if (changed.some((k) => VOICE_KEYS.has(k))) {
       speech.resetRates();
       voiceService.restart();

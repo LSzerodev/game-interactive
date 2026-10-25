@@ -207,8 +207,12 @@ async function tickStatus() {
     dot('dTk', s.tiktok.listening ? 'on' : s.tiktok.error ? 'off' : 'wait');
     $('tk').textContent = s.tiktok.listening ? '@' + (s.tiktok.username || '') + ' ao vivo' : (s.tiktok.error || 'sem live conectada');
     dot('dGd', s.godot ? 'on' : 'off'); $('gd').textContent = s.godot ? 'conectado' : 'abra o Live3D.exe';
-    dot('dIa', s.ia.ready ? 'on' : s.ia.provider === 'Ollama' ? 'wait' : 'off'); $('ia').textContent = s.ia.provider + ' · ' + (s.ia.ready ? s.ia.model : s.ia.provider === 'Ollama' ? 'carregando ' + s.ia.model + '...' : 'falta a chave (aba IA)');
-    const localVoice = s.voice.provider === 'xtts' || s.voice.provider === 'chatterbox'; dot('dVz', localVoice && !s.voice.ready ? 'wait' : 'on'); $('vz').textContent = s.voice.provider === 'sapi' ? 'voz do Windows' : localVoice ? (s.voice.ready ? s.voice.provider + ' pronta' : s.voice.provider + ' carregando (~1 min)...') : s.voice.provider + ' (API)';
+    // so fica verde depois de uma resposta de verdade; com erro mostra o motivo (sem creditos, chave errada...)
+    const iaWait = s.ia.checking || (s.ia.provider === 'Ollama' && !s.ia.error);
+    dot('dIa', s.ia.ready ? 'on' : iaWait ? 'wait' : 'off');
+    $('ia').textContent = s.ia.provider + ' · ' + (s.ia.ready ? s.ia.model : s.ia.checking ? 'testando a chave...' : s.ia.error ? 'ERRO: ' + s.ia.error : 'carregando ' + s.ia.model + '...');
+    const localVoice = s.voice.provider === 'xtts' || s.voice.provider === 'chatterbox'; dot('dVz', s.voice.error ? 'off' : localVoice && !s.voice.ready ? 'wait' : 'on');
+    $('vz').textContent = s.voice.error ? s.voice.provider + ' com ERRO (falando com a voz do Windows): ' + s.voice.error : s.voice.provider === 'sapi' ? 'voz do Windows' : localVoice ? (s.voice.ready ? s.voice.provider + ' pronta' : s.voice.provider + ' carregando (~1 min)...') : s.voice.provider + ' (API)';
     const ev = s.events || {};
     for (const k of ['chat','join','gift','like','share','ignored']) $('c_' + k).textContent = ev[k] || 0;
     $('last').textContent = ev.lastTiktokEventAt ? 'último evento do TikTok há ' + Math.round((Date.now() - ev.lastTiktokEventAt) / 1000) + ' s' : (s.tiktok.listening ? 'conectado, ainda sem eventos' : '');
@@ -298,7 +302,8 @@ function buildFields() {
       input = document.createElement('input');
       input.type = f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : f.type === 'bool' ? 'checkbox' : 'text';
       if (f.type === 'number') { if (f.min !== undefined) input.min = f.min; if (f.max !== undefined) input.max = f.max; input.step = f.step || 'any'; }
-      if (f.secret) { input.autocomplete = 'off'; input.placeholder = SET.secretsSet[f.key] ? '•••••• (salva; deixe vazio para manter)' : 'cole a chave aqui'; }
+      // "new-password": sem isso o navegador preenchia o campo com uma senha salva e ela era gravada como chave
+      if (f.secret) { input.autocomplete = 'new-password'; input.spellcheck = false; input.placeholder = SET.secretsSet[f.key] ? '•••••• (salva; deixe vazio para manter)' : f.fallback && SET.secretsSet[f.fallback] ? 'vazio = usa a chave da aba IA (já salva)' : 'cole a chave aqui'; }
     }
     input.dataset.key = f.key;
     if (f.type === 'bool') { input.checked = !!SET.values[f.key]; label.prepend(input); wrap.append(label); }

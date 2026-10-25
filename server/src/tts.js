@@ -14,6 +14,7 @@ const { execFile } = require('child_process');
 const cfg = require('./config');
 const log = require('./log');
 const { tidyWav } = require('./lipsync');
+const { apiError, isTransient } = require('./apierror');
 
 const ACCENTS = {
   nao: 'não', voce: 'você', voces: 'vocês', tambem: 'também', ate: 'até', ja: 'já',
@@ -80,24 +81,30 @@ async function cloned(engine, text, out) {
   return out;
 }
 
-const trimUrl = (u) => String(u || '').replace(/\/+$/, '');
+const trimUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function apiError(name, res) {
-  let detail = '';
-  try {
-    const body = await res.text();
+// Pedido para uma API de voz; tenta de novo uma vez se a rede/API falhar de passagem.
+async function request(name, service, url, init, timeoutMs = 60000) {
+  for (let attempt = 0; ; attempt++) {
     try {
-      const j = JSON.parse(body);
-      detail = j.error?.message || j.detail?.message || j.detail || j.error || body;
-    } catch {
-      detail = body;
+      const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+      if (res.ok) return res;
+      throw await apiError(name, service, res);
+    } catch (e) {
+      if (attempt === 0 && isTransient(e)) {
+        await sleep(600);
+        continue;
+      }
+      if (e.name === 'TimeoutError') throw new Error(`${name} não respondeu em ${Math.round(timeoutMs / 1000)} s`);
+      if (!e.status) throw new Error(`sem conexão com ${name} (${e.cause?.code || e.message}). Confira a internet`);
+      throw e;
     }
-  } catch {
-    /* sem corpo */
   }
-  const hint = res.status === 401 || res.status === 403 ? ' (chave inválida ou sem permissão)' : res.status === 429 ? ' (limite de uso ou sem créditos)' : '';
-  return new Error(`${name} HTTP ${res.status}${hint}: ${String(typeof detail === 'string' ? detail : JSON.stringify(detail)).replace(/\s+/g, ' ').slice(0, 200)}`);
 }
+
+// Ultimo erro da voz por API: o painel mostra por que a fala saiu com a voz do Windows.
+const health = { error: '' };
 
 // PCM cru (16 bits, mono) -> arquivo WAV
 function writePcmWav(out, pcm, rate) {
@@ -109,37 +116,53 @@ function writePcmWav(out, pcm, rate) {
   fs.writeFileSync(out, Buffer.concat([h, pcm]));
 }
 
+// A voz da OpenAI tem chave e endereco proprios (vazios = a chave da aba IA e a API oficial).
+// Antes ela usava o endereco da aba IA: quem escrevia com Groq/OpenRouter ficava sem voz.
+const ttsBase = () => trimUrl(cfg.OPENAI_TTS_BASE_URL || 'https://api.openai.com/v1');
+const ttsKey = () => cfg.OPENAI_TTS_API_KEY || cfg.OPENAI_API_KEY;
+const ttsQuirks = { instructions: true };
+
 async function openai(text, out) {
-  const official = /api\.openai\.com/.test(cfg.OPENAI_BASE_URL);
-  if (official && !cfg.OPENAI_API_KEY) throw new Error('chave da OpenAI não configurada (aba Voz do painel)');
-  const res = await fetch(`${trimUrl(cfg.OPENAI_BASE_URL)}/audio/speech`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(cfg.OPENAI_API_KEY ? { Authorization: `Bearer ${cfg.OPENAI_API_KEY}` } : {}) },
-    body: JSON.stringify({ model: cfg.OPENAI_TTS_MODEL, voice: cfg.OPENAI_TTS_VOICE, input: text, response_format: 'wav' }),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!res.ok) throw await apiError('OpenAI TTS', res);
-  fs.writeFileSync(out, Buffer.from(await res.arrayBuffer()));
-  return out;
+  if (/api\.openai\.com/.test(ttsBase()) && !ttsKey()) throw new Error('chave da OpenAI não configurada (aba Voz do painel)');
+  const model = String(cfg.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts').trim();
+  for (let tries = 0; ; tries++) {
+    const body = { model, voice: String(cfg.OPENAI_TTS_VOICE || 'nova').trim().toLowerCase(), input: text, response_format: 'wav' };
+    // o gpt-4o-mini-tts aceita instrucoes de como falar: sem isso as vezes sai sotaque de Portugal
+    if (/gpt-4o/.test(model) && ttsQuirks.instructions) body.instructions = 'Fale em português do Brasil, com sotaque brasileiro, animado e natural, como numa live.';
+    try {
+      const res = await request('OpenAI TTS', 'openai', `${ttsBase()}/audio/speech`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(ttsKey() ? { Authorization: `Bearer ${ttsKey()}` } : {}) },
+        body: JSON.stringify(body),
+      });
+      fs.writeFileSync(out, Buffer.from(await res.arrayBuffer()));
+      return out;
+    } catch (e) {
+      if (tries === 0 && e.status === 400 && body.instructions && /instruction/i.test(e.apiMessage || '')) {
+        ttsQuirks.instructions = false;
+        continue;
+      }
+      throw e;
+    }
+  }
 }
 
 // Gemini devolve PCM 24 kHz em base64 dentro do JSON.
 async function gemini(text, out) {
   if (!cfg.GEMINI_API_KEY) throw new Error('chave do Gemini não configurada (aba Voz do painel)');
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.GEMINI_TTS_MODEL)}:generateContent`;
-  const res = await fetch(url, {
+  const model = String(cfg.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts').trim().replace(/^models\//, '');
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const res = await request('Gemini TTS', 'gemini', url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.GEMINI_API_KEY },
     body: JSON.stringify({
       contents: [{ parts: [{ text }] }],
       generationConfig: {
         responseModalities: ['AUDIO'],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.GEMINI_TTS_VOICE } } },
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: String(cfg.GEMINI_TTS_VOICE || 'Kore').trim() } } },
       },
     }),
-    signal: AbortSignal.timeout(60000),
   });
-  if (!res.ok) throw await apiError('Gemini TTS', res);
   const part = ((await res.json()).candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
   if (!part) throw new Error('Gemini TTS não devolveu áudio');
   const rate = Number(/rate=(\d+)/.exec(part.inlineData.mimeType || '')?.[1]) || 24000;
@@ -148,17 +171,33 @@ async function gemini(text, out) {
 }
 
 // ElevenLabs: pcm_24000 evita decodificar MP3 (vem 16 bits, mono, 24 kHz).
+// O campo aceita o ID da voz ou o NOME dela (colar o nome dava "voz nao encontrada").
+const voiceIds = new Map();
+async function elevenVoiceId() {
+  const want = String(cfg.ELEVENLABS_VOICE_ID || '').trim();
+  if (/^[A-Za-z0-9]{20}$/.test(want)) return want;
+  const k = want.toLowerCase();
+  if (voiceIds.has(k)) return voiceIds.get(k);
+  const res = await request('ElevenLabs', 'elevenlabs', `https://api.elevenlabs.io/v2/voices?page_size=100&search=${encodeURIComponent(want)}`, { headers: { 'xi-api-key': cfg.ELEVENLABS_API_KEY } }, 20000);
+  const voices = (await res.json()).voices || [];
+  const hit = voices.find((v) => v.name.toLowerCase() === k) || voices.find((v) => v.name.toLowerCase().startsWith(k));
+  if (!hit) throw new Error(`ElevenLabs: não achei a voz "${want}" na sua conta. Copie o Voice ID em elevenlabs.io > Voices (botão "ID")`);
+  voiceIds.set(k, hit.voice_id);
+  return hit.voice_id;
+}
+
 async function elevenlabs(text, out) {
   if (!cfg.ELEVENLABS_API_KEY) throw new Error('chave da ElevenLabs não configurada (aba Voz do painel)');
-  const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(cfg.ELEVENLABS_VOICE_ID)}?output_format=pcm_24000`;
-  const res = await fetch(url, {
+  const model = String(cfg.ELEVENLABS_MODEL || 'eleven_flash_v2_5').trim();
+  const res = await request('ElevenLabs', 'elevenlabs', `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(await elevenVoiceId())}?output_format=pcm_24000`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'xi-api-key': cfg.ELEVENLABS_API_KEY },
-    body: JSON.stringify({ text, model_id: cfg.ELEVENLABS_MODEL }),
-    signal: AbortSignal.timeout(60000),
+    body: JSON.stringify({ text, model_id: model }),
   });
-  if (!res.ok) throw await apiError('ElevenLabs', res);
-  writePcmWav(out, Buffer.from(await res.arrayBuffer()), 24000);
+  let pcm = Buffer.from(await res.arrayBuffer());
+  if (pcm.length < 100) throw new Error('ElevenLabs não devolveu áudio');
+  if (pcm.length % 2) pcm = pcm.subarray(0, pcm.length - 1); // amostras de 16 bits: tamanho par
+  writePcmWav(out, pcm, 24000);
   return out;
 }
 
@@ -180,9 +219,14 @@ async function synthesize(text) {
   }
   if (API_VOICES[provider]) {
     try {
-      return await API_VOICES[provider](clean, out);
+      const file = await API_VOICES[provider](clean, out);
+      health.error = '';
+      return file;
     } catch (e) {
-      log.warn('voz', `${provider} falhou (${e.message}); usei a voz do Windows nesta fala`);
+      // o mesmo erro a cada frase so encheria o log: o motivo aparece uma vez (e fica na aba Voz)
+      if (health.error !== e.message) log.error('voz', `${provider} falhou: ${e.message}`);
+      health.error = e.message;
+      log.warn('voz', `usei a voz do Windows nesta fala (${provider} falhou)`);
       return sapi(clean, out);
     }
   }
@@ -196,8 +240,15 @@ async function test() {
   const out = outFile();
   const provider = cfg.TTS_PROVIDER;
   if (provider === 'xtts' || provider === 'chatterbox') await cloned(provider, clean, out);
-  else if (API_VOICES[provider]) await API_VOICES[provider](clean, out);
-  else await sapi(clean, out);
+  else if (API_VOICES[provider]) {
+    try {
+      await API_VOICES[provider](clean, out);
+      health.error = '';
+    } catch (e) {
+      health.error = e.message;
+      throw e;
+    }
+  } else await sapi(clean, out);
   return { file: out, seconds: +((Date.now() - t) / 1000).toFixed(1), provider };
 }
 
@@ -226,4 +277,16 @@ function cleanOldAudio(maxAgeMs = 30 * 60 * 1000) {
   return removed;
 }
 
-module.exports = { synthesize, prepareText, test, cleanOldAudio };
+const isApiVoice = (p = cfg.TTS_PROVIDER) => Boolean(API_VOICES[p]);
+
+module.exports = {
+  synthesize,
+  prepareText,
+  test,
+  cleanOldAudio,
+  isApiVoice,
+  health: () => ({ ...health }),
+  resetHealth: () => {
+    health.error = '';
+  },
+};

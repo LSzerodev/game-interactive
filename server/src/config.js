@@ -48,7 +48,8 @@ module.exports = {
   GEMINI_TTS_VOICE: env('GEMINI_TTS_VOICE', 'Kore'),
   ELEVENLABS_API_KEY: env('ELEVENLABS_API_KEY'),
   ELEVENLABS_VOICE_ID: env('ELEVENLABS_VOICE_ID', '21m00Tcm4TlvDq8ikWAM'),
-  ELEVENLABS_MODEL: env('ELEVENLABS_MODEL', 'eleven_multilingual_v2'),
+  // flash: ~4x mais rapido para comecar a falar (o multilingual_v2 soa um pouco mais natural)
+  ELEVENLABS_MODEL: env('ELEVENLABS_MODEL', 'eleven_flash_v2_5'),
   TTS_PROVIDER: env('TTS_PROVIDER', 'sapi').toLowerCase(),
   SAPI_VOICE: env('SAPI_VOICE', 'Maria'),
   XTTS_URL: env('XTTS_URL', 'http://127.0.0.1:8020'),
@@ -61,6 +62,9 @@ module.exports = {
   COQUI_TOS_AGREED: env('COQUI_TOS_AGREED', '0') === '1',
   OPENAI_TTS_MODEL: env('OPENAI_TTS_MODEL', 'gpt-4o-mini-tts'),
   OPENAI_TTS_VOICE: env('OPENAI_TTS_VOICE', 'nova'),
+  // voz da OpenAI com chave/endereco proprios (vazio = a chave da aba IA; endereco = API oficial)
+  OPENAI_TTS_API_KEY: env('OPENAI_TTS_API_KEY'),
+  OPENAI_TTS_BASE_URL: env('OPENAI_TTS_BASE_URL', 'https://api.openai.com/v1'),
   SETTINGS_FILE: path.join(ROOT, 'private', 'settings.json'),
 };
 

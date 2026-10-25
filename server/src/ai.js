@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const cfg = require('./config');
 const log = require('./log');
+const { apiError, isTransient } = require('./apierror');
 
 // Tamanho da resposta falada (REPLY_LENGTH no .env). A voz clonada na CPU leva ~2,4 s de
 // calculo para cada 1 s de fala, entao o tamanho da resposta e o que mais pesa no tempo de espera:
@@ -73,7 +74,10 @@ const isBlocked = (text) => BLOCKED.test(String(text || ''));
 
 const clip = (s, n) => {
   const t = String(s || '').replace(/\s+/g, ' ').trim();
-  return t.length <= n ? t : t.slice(0, n - 1).replace(/[ ,.;:]+$/, '') + '.';
+  if (t.length <= n) return t;
+  const cut = t.slice(0, n - 1);
+  const sp = cut.lastIndexOf(' '); // nunca no meio de uma palavra
+  return (sp > n * 0.6 ? cut.slice(0, sp) : cut).replace(/[ ,.;:]+$/, '') + '.';
 };
 const norm = (s) =>
   String(s || '')
@@ -170,12 +174,25 @@ function createChunker({ firstMin = FIRST_CHUNK_MIN, min = CHUNK_MIN, max = MAX_
     return out;
   }
 
+  // Modelos que "pensam" em voz alta (qwen3, deepseek-r1... via APIs compativeis) mandam o
+  // raciocinio entre <think> e </think> no meio do texto: nada disso pode ser falado.
+  const dropThinking = (final) => {
+    buf = buf.replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const open = buf.search(/<think>/i);
+    if (open < 0) return true;
+    if (final) buf = buf.slice(0, open); // nunca fechou: descarta o raciocinio
+    return final;
+  };
+
   return {
     push(delta) {
       buf += delta;
-      return drain(false);
+      return dropThinking(false) ? drain(false) : [];
     },
-    end: () => drain(true),
+    end: () => {
+      dropThinking(true);
+      return drain(true);
+    },
   };
 }
 
@@ -187,45 +204,78 @@ function splitChunks(text) {
 
 // ------------------------------------------------------------ provedores de IA
 
-const trimUrl = (u) => String(u || '').replace(/\/+$/, '');
+const trimUrl = (u) => String(u || '').trim().replace(/\/+$/, '');
+const geminiModel = () => String(cfg.GEMINI_MODEL || '').trim().replace(/^models\//, '');
+const openaiModel = () => String(cfg.OPENAI_MODEL || '').trim();
 const providerLabel = () => ({ ollama: 'Ollama', openai: 'OpenAI', gemini: 'Gemini' }[cfg.AI_PROVIDER] || cfg.AI_PROVIDER);
-const modelName = () => ({ ollama: cfg.OLLAMA_MODEL, openai: cfg.OPENAI_MODEL, gemini: cfg.GEMINI_MODEL }[cfg.AI_PROVIDER] || '?');
+const modelName = () => ({ ollama: cfg.OLLAMA_MODEL, openai: openaiModel(), gemini: geminiModel() }[cfg.AI_PROVIDER] || '?');
+const isOfficialOpenai = () => /api\.openai\.com/.test(cfg.OPENAI_BASE_URL);
+// Acima de ~1,2 as APIs comecam a escrever palavras soltas sem sentido (o painel aceitava ate 2).
+const MAX_TEMPERATURE = 1.2;
+const temperature = () => Math.min(MAX_TEMPERATURE, Math.max(0, Number.isFinite(cfg.AI_TEMPERATURE) ? cfg.AI_TEMPERATURE : 0.7));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Mostra o motivo que a API devolveu (a chave nunca aparece nas mensagens).
-async function httpError(name, res) {
-  let detail = '';
-  try {
-    const body = await res.text();
-    try {
-      const j = JSON.parse(body);
-      detail = j.error?.message || j.error || j.message || body;
-    } catch {
-      detail = body;
-    }
-  } catch {
-    /* sem corpo */
-  }
-  const hint = res.status === 401 || res.status === 403 ? ' (chave inválida ou sem permissão)' : res.status === 429 ? ' (limite de uso ou sem créditos)' : '';
-  return new Error(`${name} HTTP ${res.status}${hint}: ${String(typeof detail === 'string' ? detail : JSON.stringify(detail)).replace(/\s+/g, ' ').slice(0, 200)}`);
+// Estado da IA para o painel: na nuvem, so fica "pronta" depois de uma resposta de verdade.
+const health = { error: '', checking: false };
+function markOk() {
+  warm = true;
+  health.error = '';
+}
+function markFail(e) {
+  if (cfg.AI_PROVIDER !== 'ollama') warm = false;
+  if (health.error !== e.message) log.error('ia', `${providerLabel()} (${modelName()}) falhou: ${e.message}`);
+  health.error = e.message;
 }
 
-// Server-Sent Events: devolve o texto de cada linha "data: ..." conforme chega.
-async function* sseData(res) {
+// Server-Sent Events: devolve o JSON de cada linha "data: ..." conforme chega.
+async function* sseJson(res) {
   const decoder = new TextDecoder();
   let pending = '';
+  const parse = (line) => {
+    if (!line.startsWith('data:')) return undefined; // comentarios ": PROCESSING", "event:" etc.
+    const data = line.slice(5).trim();
+    if (data === '[DONE]') return null;
+    try {
+      return data ? JSON.parse(data) : undefined;
+    } catch {
+      return undefined; // linha quebrada de alguma API compativel: ignora
+    }
+  };
   for await (const part of res.body) {
     pending += decoder.decode(part, { stream: true });
     let nl;
     while ((nl = pending.indexOf('\n')) >= 0) {
-      const line = pending.slice(0, nl).trim();
+      const j = parse(pending.slice(0, nl).trim());
       pending = pending.slice(nl + 1);
-      if (line.startsWith('data:')) yield line.slice(5).trim();
+      if (j === null) return;
+      if (j !== undefined) yield j;
+    }
+  }
+  const j = parse(pending.trim());
+  if (j) yield j;
+}
+
+// Faz o pedido; tenta de novo uma vez se a rede/API falhar de passagem (ex.: Gemini "overloaded").
+async function request(name, service, url, init, timeoutMs) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+      if (res.ok) return res;
+      throw await apiError(name, service, res);
+    } catch (e) {
+      if (attempt === 0 && isTransient(e)) {
+        await sleep(700);
+        continue;
+      }
+      if (e.name === 'TimeoutError') throw new Error(`${name} não respondeu em ${Math.round(timeoutMs / 1000)} s`);
+      if (!e.status) throw new Error(`sem conexão com ${name} (${e.cause?.code || e.message}). Confira a internet e o endereço da API`);
+      throw e;
     }
   }
 }
 
 async function* ollamaDeltas(messages, { numPredict = 140 } = {}) {
-  const res = await fetch(`${trimUrl(cfg.OLLAMA_URL)}/api/chat`, {
+  const res = await request('Ollama', 'ollama', `${trimUrl(cfg.OLLAMA_URL)}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -233,12 +283,10 @@ async function* ollamaDeltas(messages, { numPredict = 140 } = {}) {
       stream: true,
       think: false,
       messages,
-      options: { temperature: cfg.AI_TEMPERATURE, num_predict: numPredict, num_ctx: cfg.OLLAMA_NUM_CTX },
+      options: { temperature: temperature(), num_predict: numPredict, num_ctx: cfg.OLLAMA_NUM_CTX },
       keep_alive: -1, // mantem o modelo na memoria durante a live
     }),
-    signal: AbortSignal.timeout(90000), // a 1a resposta depois de carregar o modelo pode levar ~1 min
-  });
-  if (!res.ok) throw await httpError('Ollama', res);
+  }, 90000); // a 1a resposta depois de carregar o modelo pode levar ~1 min
   const decoder = new TextDecoder();
   let pending = '';
   for await (const part of res.body) {
@@ -248,61 +296,151 @@ async function* ollamaDeltas(messages, { numPredict = 140 } = {}) {
       const line = pending.slice(0, nl).trim();
       pending = pending.slice(nl + 1);
       if (!line) continue;
-      const j = JSON.parse(line);
+      let j;
+      try {
+        j = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (j.error) throw new Error(`Ollama: ${j.error}`);
       if (j.message && j.message.content) yield j.message.content;
       if (j.done) return;
     }
   }
 }
 
+// O que cada modelo da OpenAI (ou API compativel) aceita. Comeca por um palpite pelo nome e
+// e corrigido pelos erros 400 da propria API ("nao aceita temperature", "use max_completion_tokens"...).
+// Assim um modelo novo funciona sem mudar o codigo. Fica guardado ate o servidor reiniciar.
+const openaiQuirks = new Map();
+function quirksFor() {
+  const key = `${trimUrl(cfg.OPENAI_BASE_URL)}|${openaiModel()}`;
+  if (!openaiQuirks.has(key)) {
+    const m = openaiModel().toLowerCase();
+    const official = isOfficialOpenai();
+    // modelos que "raciocinam" antes de responder: sem limitar o esforco demoram de 5 a 30 s
+    const reasoning = official && /^(o\d|gpt-5)/.test(m) && !/chat/.test(m);
+    let effort = null;
+    if (reasoning) effort = /^gpt-5(-|$)/.test(m) ? 'minimal' : /^gpt-5/.test(m) ? 'none' : 'low';
+    openaiQuirks.set(key, { tokens: official ? 'max_completion_tokens' : 'max_tokens', temperature: !reasoning, effort, stream: true, reasoning });
+  }
+  return openaiQuirks.get(key);
+}
+
+// Ajusta o pedido a partir de um erro 400. Devolve false se o erro nao for de parametro.
+function adaptOpenai(q, e) {
+  if (e.status !== 400) return false;
+  const m = `${e.param} ${e.apiMessage}`.toLowerCase();
+  if (/reasoning_effort|reasoning\.effort/.test(m) && q.effort) {
+    q.effort = q.effort === 'low' ? null : 'low';
+    return true;
+  }
+  if (/max_completion_tokens/.test(m) && q.tokens === 'max_completion_tokens') return (q.tokens = 'max_tokens'), true;
+  if (/max_tokens/.test(m) && q.tokens === 'max_tokens') return (q.tokens = 'max_completion_tokens'), true;
+  if (/temperature/.test(m) && q.temperature) return (q.temperature = false), true;
+  if (/stream/.test(m) && q.stream) return (q.stream = false), true; // ex.: "organization must be verified to stream"
+  return false;
+}
+
 // OpenAI e qualquer API no mesmo formato (Groq, OpenRouter, DeepSeek, LM Studio...).
 async function* openaiDeltas(messages, { numPredict = 140 } = {}) {
-  const official = /api\.openai\.com/.test(cfg.OPENAI_BASE_URL);
-  if (official && !cfg.OPENAI_API_KEY) throw new Error('chave da OpenAI não configurada (aba IA do painel)');
-  // modelos novos da OpenAI (o-series, gpt-5) recusam max_tokens e temperatura diferente de 1
-  const reasoning = official && /^(o\d|gpt-5)/.test(cfg.OPENAI_MODEL);
-  const body = { model: cfg.OPENAI_MODEL, stream: true, messages };
-  if (reasoning) body.max_completion_tokens = numPredict * 8; // inclui o raciocinio interno
-  else {
-    body.max_tokens = numPredict;
-    body.temperature = cfg.AI_TEMPERATURE;
+  if (isOfficialOpenai() && !cfg.OPENAI_API_KEY) throw new Error('chave da OpenAI não configurada (aba IA do painel)');
+  const q = quirksFor();
+  let res;
+  for (let tries = 0; ; tries++) {
+    const body = { model: openaiModel(), messages, stream: q.stream };
+    body[q.tokens] = q.reasoning ? numPredict * 8 : numPredict; // nos que raciocinam, o limite inclui o raciocinio
+    if (q.temperature) body.temperature = temperature();
+    if (q.effort) body.reasoning_effort = q.effort;
+    try {
+      res = await request('OpenAI', 'openai', `${trimUrl(cfg.OPENAI_BASE_URL)}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(cfg.OPENAI_API_KEY ? { Authorization: `Bearer ${cfg.OPENAI_API_KEY}` } : {}) },
+        body: JSON.stringify(body),
+      }, 60000);
+      break;
+    } catch (e) {
+      if (tries < 5 && adaptOpenai(q, e)) {
+        log.info('ia', `o modelo ${openaiModel()} não aceitou "${e.param || 'um parâmetro'}"; ajustei o pedido`);
+        continue;
+      }
+      throw e;
+    }
   }
-  const res = await fetch(`${trimUrl(cfg.OPENAI_BASE_URL)}/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(cfg.OPENAI_API_KEY ? { Authorization: `Bearer ${cfg.OPENAI_API_KEY}` } : {}) },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!res.ok) throw await httpError('OpenAI', res);
-  for await (const data of sseData(res)) {
-    if (data === '[DONE]') return;
-    const delta = JSON.parse(data).choices?.[0]?.delta?.content;
+  if (!q.stream) {
+    const text = (await res.json()).choices?.[0]?.message?.content;
+    if (text) yield text;
+    return;
+  }
+  for await (const j of sseJson(res)) {
+    if (j.error) throw new Error(`OpenAI: ${j.error.message || JSON.stringify(j.error)}`);
+    const delta = j.choices?.[0]?.delta?.content;
     if (delta) yield delta;
   }
 }
 
 // Gemini: o papel do assistente se chama "model" e o prompt do personagem vai em systemInstruction.
+// Os modelos novos "pensam" antes de responder (segundos a mais em cada fala): desliga ou
+// deixa no minimo. Se o modelo recusar o ajuste, tenta sem ele.
+const geminiQuirks = new Map();
+function geminiThinking() {
+  const m = geminiModel();
+  if (!geminiQuirks.has(m)) {
+    let thinking = null;
+    if (/2\.5-flash/.test(m)) thinking = { thinkingBudget: 0 }; // flash e flash-lite: desliga
+    else if (/2\.5-pro/.test(m)) thinking = { thinkingBudget: 128 }; // o pro nao deixa desligar
+    else if (/gemini-[3-9]/.test(m)) thinking = { thinkingLevel: 'low' };
+    geminiQuirks.set(m, { thinking });
+  }
+  return geminiQuirks.get(m);
+}
+
 async function* geminiDeltas(messages, { numPredict = 140 } = {}) {
   if (!cfg.GEMINI_API_KEY) throw new Error('chave do Gemini não configurada (aba IA do painel)');
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const contents = messages
     .filter((m) => m.role !== 'system')
     .map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
-  const generationConfig = { temperature: cfg.AI_TEMPERATURE, maxOutputTokens: numPredict * 4 };
-  // Gemini 2.5 Flash "pensa" antes de responder (gasta tempo e tokens): desliga, a fala precisa ser rapida
-  if (/2\.5-flash/.test(cfg.GEMINI_MODEL)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.GEMINI_MODEL)}:streamGenerateContent?alt=sse`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.GEMINI_API_KEY },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig }),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!res.ok) throw await httpError('Gemini', res);
-  for await (const data of sseData(res)) {
-    const parts = JSON.parse(data).candidates?.[0]?.content?.parts || [];
-    for (const p of parts) if (p.text && !p.thought) yield p.text;
+  const q = geminiThinking();
+  const modern = /gemini-[3-9]/.test(geminiModel());
+  const old = /gemini-(1|2\.0)/.test(geminiModel());
+  let res;
+  for (let tries = 0; ; tries++) {
+    const thinkingOff = old || (q.thinking && q.thinking.thinkingBudget === 0);
+    // o "pensamento" conta no limite de saida: sem folga a resposta sairia vazia
+    const generationConfig = { maxOutputTokens: numPredict * 4 + (thinkingOff ? 0 : 2048) };
+    if (!modern) generationConfig.temperature = temperature(); // o Google pede para nao mexer na temperatura do Gemini 3
+    if (q.thinking) generationConfig.thinkingConfig = q.thinking;
+    try {
+      res = await request('Gemini', 'gemini', `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel())}:streamGenerateContent?alt=sse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.GEMINI_API_KEY },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig }),
+      }, 60000);
+      break;
+    } catch (e) {
+      if (tries < 2 && e.status === 400 && q.thinking && /think/i.test(e.apiMessage || '')) {
+        q.thinking = null;
+        continue;
+      }
+      throw e;
+    }
   }
+  let any = false;
+  let why = '';
+  for await (const j of sseJson(res)) {
+    if (j.error) throw new Error(`Gemini: ${j.error.message || JSON.stringify(j.error)}`);
+    if (j.promptFeedback?.blockReason) throw new Error(`o Gemini bloqueou a mensagem (${j.promptFeedback.blockReason})`);
+    const cand = j.candidates?.[0];
+    if (cand?.finishReason && cand.finishReason !== 'STOP') why = cand.finishReason;
+    for (const p of cand?.content?.parts || []) {
+      if (p.text && !p.thought) {
+        any = true;
+        yield p.text;
+      }
+    }
+  }
+  if (!any && why) throw new Error(`o Gemini não devolveu texto (motivo: ${why})`);
 }
 
 function llmDeltas(messages, opts) {
@@ -312,19 +450,31 @@ function llmDeltas(messages, opts) {
 }
 
 // Botao "Testar" do painel: faz uma pergunta curta com as configuracoes atuais.
-async function testConnection() {
+async function testConnection(messages, numPredict = 40) {
   const t = Date.now();
   let text = '';
-  const prompt = [
+  const prompt = messages || [
     { role: 'system', content: 'Responda em português, em uma frase curta.' },
     { role: 'user', content: 'Diga oi para a live.' },
   ];
-  for await (const d of llmDeltas(prompt, { numPredict: 40 })) text += d;
-  return { text: cleanSpeech(text), seconds: +((Date.now() - t) / 1000).toFixed(1), provider: providerLabel(), model: modelName() };
+  try {
+    for await (const d of llmDeltas(prompt, { numPredict })) text += d;
+    text = cleanSpeech(text);
+    if (!text) throw new Error(`${providerLabel()} respondeu, mas sem texto (o modelo ${modelName()} pode estar gastando tudo "pensando"; teste outro modelo)`);
+  } catch (e) {
+    markFail(e);
+    throw e;
+  }
+  markOk();
+  return { text, seconds: +((Date.now() - t) / 1000).toFixed(1), provider: providerLabel(), model: modelName() };
 }
 
 // deltas -> chunks limpos. Para quando passa do limite de fala; descarta o
 // chunk que tiver termo bloqueado.
+// Nunca corta uma frase no meio: a frase que nao cabe e descartada inteira (cortar deixava
+// falas sem sentido, como "E." ou "mas o que eu mais."). Uma frase que passa um pouco do
+// limite (FIT_SLACK) ainda entra, para nao parar a fala no meio do raciocinio.
+const FIT_SLACK = 50;
 async function* chunksFrom(deltas, maxChars = maxReplyChars()) {
   const chunker = createChunker();
   let total = 0;
@@ -333,11 +483,12 @@ async function* chunksFrom(deltas, maxChars = maxReplyChars()) {
       if (isBlocked(c)) continue;
       if (total > 0 && LAUGH_ONLY.test(c)) continue; // risada solta depois da fala: descarta
       const room = maxChars - total;
-      if (room <= 0) return true;
-      const piece = c.length > room ? clip(c, room) : c;
+      if (total > 0 && c.length > room + FIT_SLACK) return true;
+      // so a 1a frase pode ser encurtada (senao nao sairia nada), e no ultimo espaco
+      const piece = total === 0 && c.length > maxChars + FIT_SLACK ? clip(c, maxChars) : c;
       total += piece.length + 1;
       yield piece;
-      if (piece !== c) return true;
+      if (piece !== c || total >= maxChars) return true;
     }
     return false;
   };
@@ -375,10 +526,12 @@ function remember(key, user, reply) {
   while (history.size > HISTORY_USERS) history.delete(history.keys().next().value);
 }
 
+// So quando a IA falha. Frases neutras de proposito: "boa! gostei dessa" como resposta a uma
+// pergunta parecia que o personagem estava falando coisas sem sentido.
 const FALLBACKS = [
-  (n) => `${n}, ouvi você! Manda mais que eu respondo.`,
-  (n) => `${n}, boa! Gostei dessa.`,
-  (n) => `${n}, mensagem recebida, valeu por estar aqui!`,
+  (n) => `${n}, valeu pelo comentário!`,
+  (n) => `Valeu por comentar, ${n}!`,
+  (n) => `${n}, tô vendo seu comentário aqui, valeu!`,
 ];
 const fallbackLine = (n) => FALLBACKS[Math.floor(Math.random() * FALLBACKS.length)](n);
 
@@ -410,11 +563,12 @@ async function* replyStream(userKey, nickname, message) {
       spoken.push(chunk);
       yield chunk;
     }
+    markOk();
   } catch (e) {
-    log.error('ia', `${providerLabel()} falhou: ${e.message}`);
+    markFail(e);
   }
   if (!spoken.length) {
-    log.warn('ia', `sem resposta de ${providerLabel()} para ${name}: usei uma frase pronta`);
+    log.warn('ia', `sem resposta de ${providerLabel()} para ${name}: usei uma frase pronta (o motivo está nas linhas vermelhas do log e na aba IA)`);
     yield fallbackLine(name);
     return;
   }
@@ -436,11 +590,13 @@ async function eventLine(instruction, names, fallback) {
     )) {
       text += d;
     }
+    markOk();
     const out = sanitize(text, 160);
     const ok = out && names.every((n) => !n || norm(out).includes(norm(n).split(' ')[0]));
     if (ok) return out;
   } catch (e) {
-    log.warn('ia', `evento sem IA, usei a frase pronta (${e.message})`);
+    markFail(e);
+    log.warn('ia', 'evento sem IA, usei a frase pronta');
   }
   return fallback;
 }
@@ -493,18 +649,38 @@ function welcomeStream(nicknames) {
 // (Editar config/persona.md com a live aberta invalida esse cache: a proxima
 // resposta paga o custo de novo.)
 let warm = false;
+let warmRun = 0;
 async function warmup() {
+  const run = ++warmRun; // trocou a configuracao no meio: so vale o resultado do ultimo
   warm = false;
+  health.error = '';
   if (cfg.AI_PROVIDER !== 'ollama') {
-    // API na nuvem: nada para carregar. Quem testa a chave e o botao "Testar" do painel.
-    warm = cfg.AI_PROVIDER === 'openai' ? Boolean(cfg.OPENAI_API_KEY) || !/api\.openai\.com/.test(cfg.OPENAI_BASE_URL) : Boolean(cfg.GEMINI_API_KEY);
-    if (warm) log.ok('ia', `${providerLabel()} (${modelName()}) pronto`);
-    else log.warn('ia', `${providerLabel()}: falta a chave da API (aba IA do painel); usando respostas prontas até configurar`);
+    const hasKey = cfg.AI_PROVIDER === 'openai' ? Boolean(cfg.OPENAI_API_KEY) || !isOfficialOpenai() : Boolean(cfg.GEMINI_API_KEY);
+    if (!hasKey) {
+      health.error = 'falta a chave da API (aba IA do painel)';
+      log.warn('ia', `${providerLabel()}: falta a chave da API (aba IA do painel); usando respostas prontas até configurar`);
+      return;
+    }
+    // Testa a chave DE VERDADE (antes o painel dizia "pronto" so por ter uma chave salva, mesmo
+    // sem creditos). Manda o prompt do personagem: a API guarda esse comeco em cache e a
+    // primeira resposta da live sai mais rapido.
+    health.checking = true;
+    try {
+      const r = await testConnection([
+        { role: 'system', content: systemPrompt() },
+        { role: 'user', content: 'Mensagem de Teste (espectador da live): oi!' },
+      ], 20);
+      if (run === warmRun) log.ok('ia', `${providerLabel()} (${modelName()}) pronto: respondeu em ${r.seconds} s`);
+    } catch {
+      /* markFail ja registrou o motivo */
+    } finally {
+      if (run === warmRun) health.checking = false;
+    }
     return;
   }
   try {
     const t = Date.now();
-    const res = await fetch(`${trimUrl(cfg.OLLAMA_URL)}/api/chat`, {
+    await request('Ollama', 'ollama', `${trimUrl(cfg.OLLAMA_URL)}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -518,12 +694,13 @@ async function warmup() {
         options: { num_predict: 1, num_ctx: cfg.OLLAMA_NUM_CTX },
         keep_alive: -1,
       }),
-      signal: AbortSignal.timeout(300000),
-    });
-    if (!res.ok) throw await httpError('Ollama', res);
+    }, 300000);
+    if (run !== warmRun) return;
     warm = true;
     log.ok('ia', `${cfg.OLLAMA_MODEL} e o prompt do personagem prontos em ${((Date.now() - t) / 1000).toFixed(1)} s`);
   } catch (e) {
+    if (run !== warmRun) return;
+    health.error = e.message;
     log.error('ia', `não consegui carregar ${cfg.OLLAMA_MODEL} no Ollama (${e.message}); usando respostas prontas até ele responder. O Ollama está aberto? Ou troque para OpenAI/Gemini na aba IA do painel.`);
   }
 }
@@ -534,6 +711,7 @@ module.exports = {
   providerLabel,
   modelName,
   isWarm: () => warm,
+  health: () => ({ ready: warm, checking: health.checking, error: health.error }),
   replyStream,
   thanksRoseStream,
   thanksGiftStream,

@@ -69,10 +69,26 @@ function enqueueDance(dance, metadata = {}) {
 
 // ------------------------------------------------------------ pipeline
 
-// A voz atende uma sintese por vez: todas as sinteses passam por esta cadeia.
-let synthChain = Promise.resolve();
+// A voz local (XTTS/Chatterbox/Windows) atende uma sintese por vez. Voz por API aguenta
+// varias: a frase 2 e 3 ja sao geradas enquanto a 1 ainda esta chegando (antes era uma por
+// vez, e cada frase esperava a anterior). A ordem de fala nao muda: cada item guarda a sua.
+const MAX_PARALLEL_API = 3;
+let active = 0;
+const waiting = [];
+const slots = () => (tts.isApiVoice() ? MAX_PARALLEL_API : 1);
+async function acquire() {
+  while (active >= slots()) await new Promise((r) => waiting.push(r));
+  active += 1;
+}
+function release() {
+  active -= 1;
+  const next = waiting.shift();
+  if (next) next();
+}
+
 function synthesize(text) {
-  const run = synthChain.then(async () => {
+  return (async () => {
+    await acquire();
     const t0 = Date.now();
     try {
       const file = await tts.synthesize(text);
@@ -88,10 +104,10 @@ function synthesize(text) {
     } catch (e) {
       log.error('voz', `a síntese falhou (${e.message}): "${text.slice(0, 50)}"`);
       return null;
+    } finally {
+      release();
     }
-  });
-  synthChain = run.catch(() => {});
-  return run;
+  })();
 }
 
 // Inicia (uma vez) o produtor: le os chunks da IA e manda sintetizar cada um.

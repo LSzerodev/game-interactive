@@ -138,8 +138,10 @@ O `.exe` **não leva o servidor junto**: mantenha a pasta `server\` ao lado dele
 |---|---|
 | O painel não abre ou o jogo não sobe o servidor | dê dois cliques em `iniciar_servidor.bat`: ele mostra o que falta (quase sempre o **Node.js 20+**, ou o ZIP não foi extraído) |
 | O painel diz **"abra o Live3D.exe"** | o jogo não conectou; abra o jogo (ele usa a porta 9393) |
-| **IA** em amarelo/vermelho | Ollama fechado, ou falta a chave da API: aba **IA** → *Salvar e testar* mostra o motivo |
-| O personagem responde frases prontas ("mensagem recebida...") | a IA falhou; veja o log do painel (linhas laranja/vermelhas) |
+| **IA** em amarelo/vermelho | o status mostra o motivo (Ollama fechado, chave errada, **sem créditos**...). Aba **IA** → *Salvar e testar*. Veja [docs/APIS.md](docs/APIS.md#quando-a-ia-não-funciona) |
+| Coloquei a chave da OpenAI e o personagem só fala "valeu pelo comentário" | a conta da OpenAI está **sem créditos de API** (a assinatura do ChatGPT Plus não vale para a API). Adicione saldo no billing da OpenAI |
+| O personagem responde frases prontas ("valeu pelo comentário!") | a IA falhou; o status da IA no painel e as linhas vermelhas do log dizem o motivo |
+| O personagem demora para responder | use um modelo rápido (`gpt-4o-mini`, `gemini-2.5-flash-lite`), resposta *curta*, e com voz por API ponha *Maior pausa entre frases* em `999` |
 | A voz sai com a **voz do Windows** mesmo escolhendo outra | a API/voz local falhou naquela fala; o log diz por quê (chave, créditos, servidor de voz ainda carregando) |
 | Comentário não respondido | o log diz o motivo: `ignorado (link)`, `termo bloqueado`, fila, etc. |
 | Mudei o código e nada mudou | feche e abra o jogo/servidor de novo (o servidor só recarrega ao reiniciar) |

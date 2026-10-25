@@ -11,8 +11,8 @@ Misture à vontade: por exemplo, Gemini para o texto e ElevenLabs para a voz.
 | Provedor | Custo | Como conseguir a chave | Modelo sugerido |
 |---|---|---|---|
 | **Ollama** (local) | grátis, usa seu PC | instale em [ollama.com](https://ollama.com) e rode `ollama pull gemma4:e4b` (ou outro modelo) | `gemma4:e4b`, `llama3.2`, `qwen2.5` |
-| **Google Gemini** | tem plano grátis (com limites) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `gemini-2.5-flash` |
-| **OpenAI** | pago por uso | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | `gpt-4o-mini` |
+| **Google Gemini** | tem plano grátis (com limites) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `gemini-2.5-flash` ou `gemini-2.5-flash-lite` (mais rápido, limite grátis maior) |
+| **OpenAI** | pago por uso (**precisa de créditos na API**) | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | `gpt-4o-mini` ou `gpt-4.1-mini` |
 | **Compatível com OpenAI** (Groq, OpenRouter, DeepSeek, LM Studio...) | varia | a do serviço escolhido | o que o serviço oferecer |
 
 **Passo a passo (exemplo Gemini):**
@@ -22,23 +22,45 @@ Misture à vontade: por exemplo, Gemini para o texto e ElevenLabs para a voz.
 
 **API compatível com a OpenAI:** escolha *OpenAI / compatível*, troque o *Endereço da API* (ex.: `https://api.groq.com/openai/v1`, `https://openrouter.ai/api/v1`, `http://127.0.0.1:1234/v1` para o LM Studio), cole a chave e o nome do modelo.
 
-Outras opções da aba: *Criatividade* (0 a 2) e *Tamanho da resposta* (curta é mais rápida e barata).
+Outras opções da aba: *Criatividade* (0 a 1.2, padrão 0.7; acima de 1 a IA começa a falar coisas sem sentido) e *Tamanho da resposta* (curta é mais rápida e barata).
+
+> ⚠️ **OpenAI: a assinatura do ChatGPT (Plus) NÃO serve para a API.** A API é cobrada à parte: sem saldo em [platform.openai.com/settings/organization/billing](https://platform.openai.com/settings/organization/billing) toda resposta dá erro e o personagem só fala frases prontas ("Fulano, valeu pelo comentário!"). O painel mostra **ERRO: ... SEM CRÉDITOS** no status da IA quando é isso.
+
+**Modelos que "pensam" antes de responder** (gpt-5, o3, o4-mini, Gemini 2.5 Pro, Gemini 3) demoram mais. O servidor já pede o mínimo de raciocínio para eles, mas para live o mais rápido continua sendo `gpt-4o-mini` / `gemini-2.5-flash-lite`.
+
+### Quando a IA não funciona
+
+O status da IA (aba **Painel**) só fica verde depois que a API **responde de verdade**. Se der erro, o status e a aba **IA** mostram o motivo em português:
+
+| Mensagem | O que fazer |
+|---|---|
+| **SEM CRÉDITOS de API** (OpenAI 429) | adicione saldo no billing da OpenAI e espere uns minutos |
+| **chave inválida** (401) | copie a chave inteira de novo (OpenAI começa com `sk-`, Gemini com `AIza`) |
+| **esse modelo não existe** (404) | confira o nome do modelo; teste com `gpt-4o-mini` / `gemini-2.5-flash` |
+| **limite do plano grátis do Gemini** (429) | espere, troque para `gemini-2.5-flash-lite` ou ative o faturamento |
+| **verificação da organização** (OpenAI 403) | verifique a organização na OpenAI ou use `gpt-4o-mini` |
+
+Enquanto a IA estiver com erro, o personagem responde com frases prontas neutras (a live não fica muda).
 
 ## Voz (aba **Voz** do painel)
 
 | Voz | Custo | Chave / config | Observação |
 |---|---|---|---|
 | **Windows (SAPI)** | grátis | nada | funciona offline, não clona |
-| **OpenAI** | pago por uso | a mesma chave da OpenAI | modelos `gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`; vozes `nova`, `alloy`, `coral`... |
-| **Gemini** | plano grátis com limites (confira) | a mesma chave do Gemini | vozes `Kore`, `Puck`, `Charon`, `Zephyr`... |
-| **ElevenLabs** | plano grátis limitado, depois pago | chave em *Settings → API Keys* + o **ID da voz** | dá para usar uma **voz clonada sua** (o ID aparece na sua biblioteca de vozes) |
+| **OpenAI** | pago por uso | a chave da aba IA, ou uma própria só para a voz | modelos `gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`; vozes `nova`, `alloy`, `coral`... Funciona mesmo se o texto vier do Groq/OpenRouter/Gemini |
+| **Gemini** | plano grátis com limite **bem baixo** por dia | a mesma chave do Gemini | vozes `Kore`, `Puck`, `Charon`, `Zephyr`... |
+| **ElevenLabs** | plano grátis limitado, depois pago | chave em *Developers → API Keys* (com a permissão **Text to Speech** liberada) + o **ID** ou o **nome** da voz | dá para usar uma **voz clonada sua**. Modelo padrão `eleven_flash_v2_5` (o mais rápido) |
 | **XTTS / Chatterbox** | grátis, local | [VOZ-LOCAL.md](VOZ-LOCAL.md) | clonam sua voz, mas são lentos sem placa NVIDIA |
 
 Clique **Salvar e testar** e o navegador toca uma frase de teste.
 
 **Dica de velocidade:** com voz por API o áudio sai quase na hora. Na aba Voz, coloque *Maior pausa entre frases* em `999` para tocar cada frase assim que ficar pronta.
 
-**Se a API falhar** durante a live (sem créditos, internet caiu), aquela fala sai com a voz do Windows e o log do painel mostra o motivo.
+**Se a API falhar** durante a live (sem créditos, internet caiu), aquela fala sai com a voz do Windows. O status da voz no painel fica vermelho com o motivo, e a aba **Voz** diz o que fazer. Erros comuns da ElevenLabs:
+
+- *sem a permissão "Text to Speech"*: ao criar a chave, a ElevenLabs deixa escolher permissões; edite a chave e libere **Text to Speech** (e **Voices: Read**, para achar a voz pelo nome).
+- *essa voz exige plano pago*: no plano grátis a API não usa vozes da biblioteca da comunidade. Use uma voz padrão ou uma clonada sua.
+- *atividade incomum*: a ElevenLabs bloqueia o plano grátis com VPN/proxy.
 
 ## Prompt do personagem e presentes
 

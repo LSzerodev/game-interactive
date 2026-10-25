@@ -78,6 +78,14 @@ async function ia(provider) {
   const items = [p === 'gemini'
     ? cloudKey('do Gemini', cfg.GEMINI_API_KEY, 'https://aistudio.google.com/apikey')
     : cloudKey('da OpenAI', cfg.OPENAI_API_KEY, 'https://platform.openai.com/api-keys')];
+  // ter a chave salva nao basta (pode estar sem creditos, errada, com modelo que nao existe):
+  // mostra o resultado do ultimo pedido de verdade
+  if (p === cfg.AI_PROVIDER && items[0].level === 'ok') {
+    const h = require('./ai').health();
+    if (h.checking) items.push(item('warn', 'Testando a chave com a API...'));
+    else if (h.error) items.push(item('error', 'A API recusou o pedido', { detail: h.error, steps: ['Corrija o que a mensagem pede e clique em **Salvar e testar**.', 'Enquanto isso o personagem responde com frases prontas.'] }));
+    else if (h.ready) items.push(item('ok', 'Testada: a API respondeu'));
+  }
   return { provider: p, items, level: worst(items) };
 }
 
@@ -208,12 +216,15 @@ async function voz(provider) {
   else {
     const items = [];
     if (p === 'sapi') items.push(item('ok', 'Voz do Windows pronta', { detail: 'Funciona offline e sem instalar nada. Não clona voz.' }));
-    else if (p === 'openai') items.push(cloudKey('da OpenAI', cfg.OPENAI_API_KEY, 'https://platform.openai.com/api-keys'));
+    else if (p === 'openai') items.push(cloudKey('da OpenAI', cfg.OPENAI_TTS_API_KEY || cfg.OPENAI_API_KEY, 'https://platform.openai.com/api-keys'));
     else if (p === 'gemini') items.push(cloudKey('do Gemini', cfg.GEMINI_API_KEY, 'https://aistudio.google.com/apikey'));
     else if (p === 'elevenlabs') {
       items.push(cloudKey('da ElevenLabs', cfg.ELEVENLABS_API_KEY, 'https://elevenlabs.io/app/settings/api-keys'));
       if (!cfg.ELEVENLABS_VOICE_ID) items.push(item('error', 'Falta o ID da voz', { steps: ['Copie o ID na sua biblioteca de vozes da ElevenLabs e cole em *ID da voz*.'] }));
     }
+    // o ultimo erro de verdade da API (a fala saiu com a voz do Windows por causa dele)
+    const err = p === cfg.TTS_PROVIDER && p !== 'sapi' && require('./tts').health().error;
+    if (err) items.push(item('error', 'A última fala com esta voz falhou (saiu com a voz do Windows)', { detail: err, steps: ['Corrija o que a mensagem pede e clique em **Salvar e testar**.'] }));
     r = { items, level: worst(items) };
   }
   return { provider: p, ...r };

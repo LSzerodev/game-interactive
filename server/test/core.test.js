@@ -242,3 +242,38 @@ test('configuracoes: valida, nao devolve chaves e so grava o que mudou', () => {
   assert.strictEqual(c.OPENAI_API_KEY, '');
   fs.rmSync(file, { force: true });
 });
+
+test('ia: resposta longa da API nao vira pedaco solto ("E.") nem frase cortada no meio', async () => {
+  const feed = async function* (text) { for (const p of text.match(/.{1,4}/gsu)) yield p; };
+  const out = [];
+  const reply = '*sorri de canto* E aí, Ana! Minha cor favorita é o azul, claro, combina com a velocidade e com o céu quando eu tô correndo pela Green Hill Zone! E a sua, qual é? Me conta, porque eu quero saber tudo sobre você agora mesmo!';
+  for await (const c of ai.chunksFrom(feed(reply))) out.push(c);
+  assert.ok(!out.some((c) => c.length < 10), JSON.stringify(out));
+  assert.ok(/[.!?]$/.test(out[out.length - 1]), JSON.stringify(out));
+  assert.ok(!out.join(' ').includes('agora mesmo'), 'a frase que nao cabe sai inteira, nao pela metade');
+});
+
+test('ia: raciocinio <think> de modelos compativeis nao e falado', async () => {
+  const feed = async function* (text) { for (const p of text.match(/.{1,5}/gsu)) yield p; };
+  const out = [];
+  for await (const c of ai.chunksFrom(feed('<think>The user asks about a color. Answer as Sonic.</think>E aí, Ana! Azul, claro!'))) out.push(c);
+  assert.strictEqual(out.join(' '), 'E aí, Ana! Azul, claro!');
+});
+
+test('configuracoes: chave colada com aspas/Bearer e limpa; criatividade acima de 1.2 e recusada', () => {
+  const settings = require('../src/settings');
+  const file = path.join(os.tmpdir(), `settings_${Date.now()}_2.json`);
+  const c = { ROOT: __dirname, SETTINGS_FILE: file, AI_TEMPERATURE: 0.7, OPENAI_API_KEY: '', OPENAI_BASE_URL: 'https://api.openai.com/v1' };
+  settings.update(c, { OPENAI_API_KEY: '  "Bearer sk-abc123"\n', OPENAI_BASE_URL: 'https://api.openai.com/v1/chat/completions' });
+  assert.strictEqual(c.OPENAI_API_KEY, 'sk-abc123');
+  assert.strictEqual(c.OPENAI_BASE_URL, 'https://api.openai.com/v1');
+  assert.strictEqual(settings.update(c, { AI_TEMPERATURE: 2 }).errors.length, 1);
+  fs.rmSync(file, { force: true });
+});
+
+test('erros de API viram mensagem clara em portugues', () => {
+  const { hintFor } = require('../src/apierror');
+  assert.match(hintFor('openai', 429, 'insufficient_quota', 'You exceeded your current quota'), /SEM CRÉDITOS/);
+  assert.match(hintFor('gemini', 429, 'RESOURCE_EXHAUSTED', 'quota'), /plano grátis/);
+  assert.match(hintFor('elevenlabs', 401, 'missing_permissions', 'missing the permission text_to_speech'), /Text to Speech/);
+});
