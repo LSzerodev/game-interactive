@@ -277,3 +277,29 @@ test('erros de API viram mensagem clara em portugues', () => {
   assert.match(hintFor('gemini', 429, 'RESOURCE_EXHAUSTED', 'quota'), /plano grátis/);
   assert.match(hintFor('elevenlabs', 401, 'missing_permissions', 'missing the permission text_to_speech'), /Text to Speech/);
 });
+
+test('voz personalizada: {text} entra no JSON com aspas seguras, {key} nos cabecalhos e {voice} no endereco', () => {
+  const cfg = require('../src/config');
+  const keep = { ...cfg };
+  Object.assign(cfg, {
+    CUSTOM_TTS_URL: 'https://api.exemplo.com/tts?voz={voice}', CUSTOM_TTS_METHOD: 'POST', CUSTOM_TTS_API_KEY: 'k123', CUSTOM_TTS_VOICE: 'joão',
+    CUSTOM_TTS_HEADERS: 'Authorization: Bearer {key}\n# comentario\nX-A: 1', CUSTOM_TTS_BODY: '{"text": "{text}"}',
+  });
+  try {
+    const { url, init } = tts.customRequest('Ele disse "oi"\n');
+    assert.strictEqual(url, 'https://api.exemplo.com/tts?voz=jo%C3%A3o');
+    assert.deepStrictEqual(init.headers, { Authorization: 'Bearer k123', 'X-A': '1', 'Content-Type': 'application/json' });
+    assert.strictEqual(JSON.parse(init.body).text, 'Ele disse "oi"\n');
+  } finally {
+    Object.assign(cfg, keep);
+  }
+});
+
+test('configuracoes: provedores novos de voz sao aceitos', () => {
+  const settings = require('../src/settings');
+  const file = path.join(os.tmpdir(), `settings_${Date.now()}_3.json`);
+  const c = { ROOT: __dirname, SETTINGS_FILE: file, TTS_PROVIDER: 'sapi' };
+  for (const p of ['cartesia', 'fish', 'custom']) assert.deepStrictEqual(settings.update(c, { TTS_PROVIDER: p }).errors, []);
+  assert.strictEqual(c.TTS_PROVIDER, 'custom');
+  fs.rmSync(file, { force: true });
+});

@@ -35,7 +35,7 @@ TikTok Live ─► servidor (Node.js) ─► IA escreve a resposta ─► voz fa
 ```
 
 - **IA** (quem escreve): Ollama local, **OpenAI**, **Google Gemini** ou qualquer API compatível com a da OpenAI.
-- **Voz** (quem fala): voz do Windows, **OpenAI**, **Gemini**, **ElevenLabs**, ou voz clonada local (XTTS / Chatterbox).
+- **Voz** (quem fala): voz do Windows, **OpenAI**, **Gemini**, **ElevenLabs**, **Cartesia**, **Fish Audio**, **qualquer outra API** (personalizada) ou voz clonada local (XTTS / Chatterbox).
 
 Tudo isso você escolhe **no painel**, sem editar arquivo nenhum.
 
@@ -84,7 +84,7 @@ Abra **http://127.0.0.1:9393** (abre sozinho nas opções B e C). Nas abas:
 |---|---|
 | **Painel** | estado de cada parte, comentários chegando, fila de fala, TOP 5, log ao vivo e **simulador** (testa comentário, presente e entrada sem estar ao vivo) |
 | **IA** | quem escreve: Ollama, OpenAI, Gemini ou compatível · modelo · chave · criatividade · tamanho da resposta · botão **Salvar e testar** |
-| **Voz** | quem fala: Windows, OpenAI, Gemini, ElevenLabs, XTTS, Chatterbox · voz · chave · botão **Salvar e testar** (toca uma frase) |
+| **Voz** | quem fala: Windows, OpenAI, Gemini, ElevenLabs, Cartesia, Fish Audio, outra API, XTTS, Chatterbox · botão **Ver vozes** (lista e escolhe com um clique) · chave · **Salvar e testar** (toca a frase que você escrever) |
 | **TikTok** | usuário da live, proxy, nome do personagem |
 | **Personagem** | o prompt (personalidade) e o mapa de presentes → reações |
 
@@ -103,7 +103,7 @@ Não quer instalar o Ollama ou quer vozes melhores? Use API. O passo a passo com
 | | Opções |
 |---|---|
 | **IA** | Ollama (grátis, local) · **Gemini** (plano grátis) · **OpenAI** · compatíveis (Groq, OpenRouter, DeepSeek, LM Studio) |
-| **Voz** | Windows (grátis) · **OpenAI** · **Gemini** · **ElevenLabs** (aceita voz clonada) · XTTS/Chatterbox locais ([guia](docs/VOZ-LOCAL.md)) |
+| **Voz** | Windows (grátis) · **OpenAI** · **Gemini** · **ElevenLabs** (aceita voz clonada) · **Cartesia** (a mais rápida) · **Fish Audio** (milhares de vozes) · **outra API** (Azure, Google Cloud, servidor seu...) · XTTS/Chatterbox locais ([guia](docs/VOZ-LOCAL.md)) |
 
 Exemplo em 1 minuto (Gemini): aba **IA** → *Google Gemini* → cole a chave de [aistudio.google.com/apikey](https://aistudio.google.com/apikey) → **Salvar e testar**.
 

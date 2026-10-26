@@ -34,7 +34,7 @@ const PREFETCH_AHEAD = 1; // proxima fala da fila que ja comeca a ser gerada
 // Estimativas, atualizadas a cada sintese (media movel):
 //   synth  = segundos de calculo por segundo de audio gerado
 //   perChar = segundos de audio por caractere de texto
-const INITIAL_SYNTH_RATE = { xtts: 2.2, chatterbox: 7, openai: 0.4, gemini: 0.5, elevenlabs: 0.3, sapi: 0.15 };
+const INITIAL_SYNTH_RATE = { xtts: 2.2, chatterbox: 7, openai: 0.4, gemini: 0.5, elevenlabs: 0.3, cartesia: 0.2, fish: 0.5, custom: 0.6, sapi: 0.15 };
 const rates = { synth: INITIAL_SYNTH_RATE[cfg.TTS_PROVIDER] ?? 1, perChar: 0.08 };
 
 let seq = 0;

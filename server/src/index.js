@@ -43,7 +43,7 @@ const readBody = (req) =>
 const AI_KEYS = new Set(['AI_PROVIDER', 'OLLAMA_URL', 'OLLAMA_MODEL', 'OLLAMA_NUM_CTX', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL', 'GEMINI_API_KEY', 'GEMINI_MODEL']);
 const VOICE_KEYS = new Set(['TTS_PROVIDER', 'VOICE_REFERENCE_WAV', 'VOICE_AUTOSTART', 'XTTS_URL', 'CHATTERBOX_URL', 'COQUI_TOS_AGREED']);
 // mudou algo da voz por API: o erro antigo ja nao vale (o proximo teste/fala diz se resolveu)
-const API_VOICE_KEYS = /^(TTS_PROVIDER|OPENAI_API_KEY|OPENAI_TTS_|GEMINI_API_KEY|GEMINI_TTS_|ELEVENLABS_)/;
+const API_VOICE_KEYS = /^(TTS_PROVIDER|OPENAI_API_KEY|OPENAI_TTS_|GEMINI_API_KEY|GEMINI_TTS_|ELEVENLABS_|CARTESIA_|FISH_|CUSTOM_TTS_)/;
 
 const PERSONA_PRIVATE = path.join(cfg.PRIVATE_DIR, 'persona.md');
 const PERSONA_DEFAULT = path.join(cfg.ROOT, 'config', 'persona.md');
@@ -152,9 +152,18 @@ async function handle(req, res) {
       return json(res, 200, { ok: false, error: e.message });
     }
   }
-  if (req.method === 'POST' && url.pathname === '/api/test/voice') {
+  // "Ver vozes" do painel: lista as vozes do provedor (com a chave salva; a chave nao vai ao navegador)
+  if (req.method === 'GET' && url.pathname === '/api/voices') {
     try {
-      const r = await tts.test();
+      return json(res, 200, { ok: true, ...(await tts.listVoices(url.searchParams.get('provider') || cfg.TTS_PROVIDER)) });
+    } catch (e) {
+      return json(res, 200, { ok: false, error: e.message });
+    }
+  }
+  if (req.method === 'POST' && url.pathname === '/api/test/voice') {
+    const b = await readBody(req);
+    try {
+      const r = await tts.test(b.text);
       const wav = fs.readFileSync(r.file);
       fs.rm(r.file, () => {});
       log.ok('voz', `teste de voz (${r.provider}) em ${r.seconds} s`);

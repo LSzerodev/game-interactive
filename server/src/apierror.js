@@ -51,7 +51,25 @@ function hintFor(service, status, code, message) {
     if (/detected_unusual_activity|unusual activity/.test(m)) return 'a ElevenLabs bloqueou o plano grátis por "atividade incomum" (VPN/proxy ou várias contas). Desligue a VPN ou use um plano pago';
     if (status === 401) return 'chave inválida: copie a chave inteira de novo em elevenlabs.io > Developers > API Keys';
   }
+  if (service === 'cartesia') {
+    if (status === 401 || status === 403) return 'chave da Cartesia inválida: gere outra em play.cartesia.ai/keys (começa com sk_car_)';
+    if (status === 402 || /credit|quota|insufficient|limit exceeded/.test(m)) return 'os créditos da Cartesia acabaram (veja o plano em play.cartesia.ai)';
+    if (status === 404 || /voice.*not found|not found.*voice/.test(m)) return 'voz não encontrada: escolha uma em "Ver vozes" ou copie o ID em play.cartesia.ai/voices';
+    if (/model/.test(m)) return 'modelo da Cartesia inválido: use sonic-3.6 ou sonic-latest';
+    if (/version/.test(m)) return 'a Cartesia mudou a versão da API: atualize o Live 3D ou defina CARTESIA_VERSION no .env';
+  }
+  if (service === 'fish') {
+    if (status === 401 || status === 403) return 'chave da Fish Audio inválida: gere outra em fish.audio/app/api-keys';
+    if (status === 402 || /balance|credit|insufficient|payment/.test(m)) return 'sem saldo de API na Fish Audio: adicione créditos em fish.audio/app/billing ou use o modelo s2.1-pro-free';
+    if (status === 404 || /reference|model not found/.test(m)) return 'voz não encontrada: escolha uma em "Ver vozes" ou cole o link da voz (fish.audio/m/...)';
+  }
+  if (service === 'custom') {
+    if (status === 401 || status === 403) return 'a API recusou a chave: confira a chave e se os cabeçalhos usam {key} do jeito que a API pede';
+    if (status === 404) return 'endereço não encontrado: confira a URL da API';
+    if (status === 400 || status === 422) return 'a API não entendeu o pedido: confira o corpo (nomes dos campos) na documentação dela';
+  }
   if (status === 401 || status === 403) return 'chave inválida ou sem permissão';
+  if (status === 402) return 'sem créditos ou o plano não permite isso';
   if (status === 429) return 'limite de uso atingido ou sem créditos; espere um pouco';
   if (status >= 500) return 'a API está com problema ou sobrecarregada agora; tente de novo em instantes';
   return '';

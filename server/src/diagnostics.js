@@ -66,10 +66,24 @@ async function ollama() {
   return { running: true, models, items, level: worst(items) };
 }
 
+// De qual servico a chave parece ser, pelo comeco dela (a chave em si nunca sai do servidor)
+function keyOwner(key) {
+  const k = String(key || '');
+  if (/^sk_car_/.test(k)) return 'da Cartesia';
+  if (/^AIza/.test(k)) return 'do Gemini';
+  if (/^sk-/.test(k)) return 'da OpenAI';
+  if (/^sk_[0-9a-f]{30,}$/.test(k)) return 'da ElevenLabs';
+  return '';
+}
+
 function cloudKey(label, key, where) {
-  return key
-    ? item('ok', `Chave ${label} salva`)
-    : item('error', `Falta a chave ${label}`, { steps: [`Gere a chave em ${where}`, 'Cole no campo *Chave* abaixo e clique em **Salvar e testar**.'], link: [where, 'Gerar a chave'] });
+  if (!key) return item('error', `Falta a chave ${label}`, { steps: [`Gere a chave em ${where}`, 'Cole no campo *Chave* abaixo e clique em **Salvar e testar**.'], link: [where, 'Gerar a chave'] });
+  // chave de um servico colada no campo de outro (ex.: a da Cartesia no campo da OpenAI)
+  const owner = keyOwner(key);
+  if (owner && owner !== label) {
+    return item('error', `A chave salva parece ser ${owner}, não ${label}`, { steps: [`Cole a chave ${label} (gere em ${where}) e clique em **Salvar e testar**.`, `A chave ${owner} vai no campo do provedor dela.`], link: [where, 'Gerar a chave'] });
+  }
+  return item('ok', `Chave ${label} salva`);
 }
 
 async function ia(provider) {
@@ -210,7 +224,7 @@ async function localVoice(engine) {
 }
 
 async function voz(provider) {
-  const p = ['sapi', 'openai', 'gemini', 'elevenlabs', 'xtts', 'chatterbox'].includes(provider) ? provider : cfg.TTS_PROVIDER;
+  const p = ['sapi', 'openai', 'gemini', 'elevenlabs', 'cartesia', 'fish', 'custom', 'xtts', 'chatterbox'].includes(provider) ? provider : cfg.TTS_PROVIDER;
   let r;
   if (p === 'xtts' || p === 'chatterbox') r = await localVoice(p);
   else {
@@ -220,7 +234,23 @@ async function voz(provider) {
     else if (p === 'gemini') items.push(cloudKey('do Gemini', cfg.GEMINI_API_KEY, 'https://aistudio.google.com/apikey'));
     else if (p === 'elevenlabs') {
       items.push(cloudKey('da ElevenLabs', cfg.ELEVENLABS_API_KEY, 'https://elevenlabs.io/app/settings/api-keys'));
-      if (!cfg.ELEVENLABS_VOICE_ID) items.push(item('error', 'Falta o ID da voz', { steps: ['Copie o ID na sua biblioteca de vozes da ElevenLabs e cole em *ID da voz*.'] }));
+      if (!cfg.ELEVENLABS_VOICE_ID) items.push(item('error', 'Falta a voz', { steps: ['Clique em **Ver vozes** e escolha uma, ou cole o Voice ID da sua biblioteca da ElevenLabs.'] }));
+    } else if (p === 'cartesia') {
+      items.push(cloudKey('da Cartesia', cfg.CARTESIA_API_KEY, 'https://play.cartesia.ai/keys'));
+      if (!cfg.CARTESIA_VOICE_ID) items.push(item('ok', 'Voz: uma voz em português escolhida sozinha', { detail: 'Para escolher outra, clique em **Ver vozes**.' }));
+    } else if (p === 'fish') {
+      items.push(cloudKey('da Fish Audio', cfg.FISH_API_KEY, 'https://fish.audio/app/api-keys'));
+      if (!cfg.FISH_VOICE_ID) items.push(item('ok', 'Voz: a voz em português mais usada da Fish Audio', { detail: 'Para escolher outra, clique em **Ver vozes** ou cole o link de qualquer voz do site.' }));
+    } else if (p === 'custom') {
+      if (!cfg.CUSTOM_TTS_URL) {
+        items.push(item('error', 'Falta o endereço da API', {
+          steps: ['Use um dos **modelos prontos** abaixo, ou preencha o endereço, os cabeçalhos e o corpo seguindo a documentação da sua API.', 'Clique em **Salvar e testar**.'],
+        }));
+      } else {
+        const usesKey = /\{key\}/.test(`${cfg.CUSTOM_TTS_URL}\n${cfg.CUSTOM_TTS_HEADERS}\n${cfg.CUSTOM_TTS_BODY}`);
+        items.push(item('ok', 'Endereço da API preenchido'));
+        if (usesKey && !cfg.CUSTOM_TTS_API_KEY) items.push(item('warn', 'A configuração usa {key}, mas nenhuma chave foi salva', { steps: ['Cole a chave em *Chave da API* e salve.'] }));
+      }
     }
     // o ultimo erro de verdade da API (a fala saiu com a voz do Windows por causa dele)
     const err = p === cfg.TTS_PROVIDER && p !== 'sapi' && require('./tts').health().error;

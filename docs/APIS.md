@@ -50,9 +50,39 @@ Enquanto a IA estiver com erro, o personagem responde com frases prontas neutras
 | **OpenAI** | pago por uso | a chave da aba IA, ou uma própria só para a voz | modelos `gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`; vozes `nova`, `alloy`, `coral`... Funciona mesmo se o texto vier do Groq/OpenRouter/Gemini |
 | **Gemini** | plano grátis com limite **bem baixo** por dia | a mesma chave do Gemini | vozes `Kore`, `Puck`, `Charon`, `Zephyr`... |
 | **ElevenLabs** | plano grátis limitado, depois pago | chave em *Developers → API Keys* (com a permissão **Text to Speech** liberada) + o **ID** ou o **nome** da voz | dá para usar uma **voz clonada sua**. Modelo padrão `eleven_flash_v2_5` (o mais rápido) |
+| **Cartesia** | pago por uso (tem teste grátis) | chave em [play.cartesia.ai/keys](https://play.cartesia.ai/keys) (começa com `sk_car_`) | **a mais rápida para começar a falar**; muitas vozes em português e clonagem. Voz vazia = escolhe uma em português sozinha |
+| **Fish Audio** | pago por uso | chave em [fish.audio/app/api-keys](https://fish.audio/app/api-keys) | milhares de vozes da comunidade: **cole o link de qualquer voz do site** (`fish.audio/m/...`). Modelo `s2.1-pro` (ou `s2.1-pro-free`) |
+| **Outra API** | depende | o que a API pedir | qualquer API de voz por HTTP: veja abaixo |
 | **XTTS / Chatterbox** | grátis, local | [VOZ-LOCAL.md](VOZ-LOCAL.md) | clonam sua voz, mas são lentos sem placa NVIDIA |
 
-Clique **Salvar e testar** e o navegador toca uma frase de teste.
+**Escolher a voz:** ao lado do campo *Voz* tem o botão **Ver vozes**. Ele lista as vozes do provedor (as suas e as em português) e um clique escolhe. O campo também aceita o **nome** da voz ou o **link** da página dela.
+
+Clique **Salvar e testar** e o navegador toca a *Frase do teste* (dá para escrever a que quiser).
+
+### Outra API (personalizada)
+
+Para usar um serviço de voz que não está na lista (Azure, Google Cloud, um servidor seu...), escolha **Outra API (personalizada)**. Comece por um **modelo pronto** (Compatível com OpenAI, Azure Speech, Google Cloud TTS, JSON com base64) e troque o que estiver em MAIÚSCULAS.
+
+| Campo | O que é |
+|---|---|
+| Endereço (URL) | o endereço do pedido de voz |
+| Método | `POST` (manda o corpo) ou `GET` (tudo no endereço) |
+| Chave da API / Voz | entram onde estiver escrito `{key}` / `{voice}` |
+| Cabeçalhos | um por linha, `Nome: valor` (ex.: `Authorization: Bearer {key}`) |
+| Corpo | normalmente um JSON; `{text}` vira a fala (aspas e acentos já tratados; em XML/SSML também) |
+| O que a API devolve | o áudio direto (WAV ou PCM) ou um JSON com o áudio em base64 (diga em qual campo, ex.: `audioContent`) |
+
+Exemplo de corpo:
+
+```json
+{
+  "text": "{text}",
+  "voice": "{voice}",
+  "format": "wav"
+}
+```
+
+> O jogo toca **WAV ou PCM**. Se a API só devolver MP3, peça `wav`/`pcm` no corpo (quase todas têm essa opção); o painel avisa quando vier MP3.
 
 **Dica de velocidade:** com voz por API o áudio sai quase na hora. Na aba Voz, coloque *Maior pausa entre frases* em `999` para tocar cada frase assim que ficar pronta.
 
@@ -61,6 +91,8 @@ Clique **Salvar e testar** e o navegador toca uma frase de teste.
 - *sem a permissão "Text to Speech"*: ao criar a chave, a ElevenLabs deixa escolher permissões; edite a chave e libere **Text to Speech** (e **Voices: Read**, para achar a voz pelo nome).
 - *essa voz exige plano pago*: no plano grátis a API não usa vozes da biblioteca da comunidade. Use uma voz padrão ou uma clonada sua.
 - *atividade incomum*: a ElevenLabs bloqueia o plano grátis com VPN/proxy.
+
+Se a aba **Voz** disser que *a chave salva parece ser de outro serviço*, você colou a chave no campo errado (ex.: a da Cartesia no campo da OpenAI). Cada provedor tem o seu campo de chave.
 
 ## Prompt do personagem e presentes
 

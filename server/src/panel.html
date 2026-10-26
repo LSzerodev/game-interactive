@@ -55,7 +55,12 @@
   .diag ol { margin:6px 0 0 22px; padding-left:18px; font-size:13px } .diag li { margin:3px 0 }
   code.cp { display:block; margin:4px 0; padding:5px 8px; background:#0b0d11; border:1px solid var(--line); border-radius:6px; font:12.5px ui-monospace,Consolas,monospace; cursor:copy; white-space:pre-wrap; word-break:break-all }
   code.cp:hover { border-color:var(--info) } code.in { background:#0b0d11; padding:1px 5px; border-radius:4px; font:12.5px ui-monospace,Consolas,monospace }
-  .models { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px } .models .chip small { color:var(--mut) } .models .chip.sel { border-color:var(--ok) }
+  .models { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; max-height:260px; overflow:auto } .models .chip small { color:var(--mut) } .models .chip.sel { border-color:var(--ok) }
+  textarea.small { min-height:96px }
+  .vlist { display:grid; gap:4px } .vlist:empty { display:none } .vlist input { width:100% }
+  .vinfo { border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:-4px 0 14px; background:#0f1115; font-size:13px; display:grid; gap:4px }
+  .vinfo .badge { justify-self:start; margin:0 } .vinfo div { color:var(--mut) } .vinfo:empty { display:none }
+  #presets[hidden] { display:none }
   footer { max-width:1100px; margin:18px auto 4px; color:var(--mut); font-size:12px; text-align:center }
   footer a, .page a { color:var(--info) }
 </style>
@@ -147,6 +152,7 @@
     <h2>Voz: quem fala</h2>
     <div class="diag" id="d-voz"></div>
     <div id="f-voz"></div>
+    <div class="field"><label for="vtext">Frase do teste</label><input id="vtext" value="Olá! Este é um teste de voz. Bem-vindo à live!" maxlength="300"></div>
     <div class="row"><button onclick="saveSettings('voz')">Salvar</button><button class="sec" onclick="testVoice()">Salvar e testar</button></div>
     <div class="msg" id="m-voz"></div>
   </section>
@@ -212,7 +218,8 @@ async function tickStatus() {
     dot('dIa', s.ia.ready ? 'on' : iaWait ? 'wait' : 'off');
     $('ia').textContent = s.ia.provider + ' · ' + (s.ia.ready ? s.ia.model : s.ia.checking ? 'testando a chave...' : s.ia.error ? 'ERRO: ' + s.ia.error : 'carregando ' + s.ia.model + '...');
     const localVoice = s.voice.provider === 'xtts' || s.voice.provider === 'chatterbox'; dot('dVz', s.voice.error ? 'off' : localVoice && !s.voice.ready ? 'wait' : 'on');
-    $('vz').textContent = s.voice.error ? s.voice.provider + ' com ERRO (falando com a voz do Windows): ' + s.voice.error : s.voice.provider === 'sapi' ? 'voz do Windows' : localVoice ? (s.voice.ready ? s.voice.provider + ' pronta' : s.voice.provider + ' carregando (~1 min)...') : s.voice.provider + ' (API)';
+    const vname = (VOICE_INFO[s.voice.provider] || [s.voice.provider])[0];
+    $('vz').textContent = s.voice.error ? vname + ' com ERRO (falando com a voz do Windows): ' + s.voice.error : s.voice.provider === 'sapi' ? 'voz do Windows' : localVoice ? (s.voice.ready ? vname + ' pronta' : vname + ' carregando (~1 min)...') : vname + ' (API)';
     const ev = s.events || {};
     for (const k of ['chat','join','gift','like','share','ignored']) $('c_' + k).textContent = ev[k] || 0;
     $('last').textContent = ev.lastTiktokEventAt ? 'último evento do TikTok há ' + Math.round((Date.now() - ev.lastTiktokEventAt) / 1000) + ' s' : (s.tiktok.listening ? 'conectado, ainda sem eventos' : '');
@@ -286,6 +293,8 @@ function updateVisibility() {
       el.hidden = !!f.when && !Object.entries(f.when).every(([k, vals]) => vals.includes(currentValue(k)));
     }
   }
+  if ($('presets')) $('presets').hidden = currentValue('TTS_PROVIDER') !== 'custom';
+  renderVoiceInfo();
 }
 
 function buildFields() {
@@ -298,6 +307,8 @@ function buildFields() {
     if (f.type === 'select') {
       input = document.createElement('select');
       for (const [v, name] of f.options) { const o = document.createElement('option'); o.value = v; o.textContent = name; input.append(o); }
+    } else if (f.type === 'textarea') {
+      input = document.createElement('textarea'); input.spellcheck = false; input.className = 'small';
     } else {
       input = document.createElement('input');
       input.type = f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : f.type === 'bool' ? 'checkbox' : 'text';
@@ -315,9 +326,16 @@ function buildFields() {
         const rm = document.createElement('button'); rm.className = 'sec'; rm.textContent = 'Remover'; rm.type = 'button';
         rm.onclick = () => saveSettings(f.group, [f.key]);
         row.append(rm); wrap.append(row);
+      } else if (f.voices) {
+        // "Ver vozes": lista as vozes do provedor para escolher com um clique
+        const row = document.createElement('div'); row.className = 'keyrow'; row.append(input);
+        const ver = document.createElement('button'); ver.className = 'sec'; ver.textContent = 'Ver vozes'; ver.type = 'button';
+        ver.onclick = () => showVoices(f.voices, f.key);
+        row.append(ver); wrap.append(row);
       } else wrap.append(input);
     }
     if (f.help) { const h = document.createElement('div'); h.className = 'help'; h.textContent = f.help; wrap.append(h); }
+    if (f.voices) { const vl = document.createElement('div'); vl.className = 'vlist'; vl.dataset.voices = f.key; wrap.append(vl); }
     (inputsByKey[f.key] ||= []).push(input);
     // a mesma chave aparece em mais de uma aba (ex.: chave da OpenAI): mantem os campos iguais
     input.addEventListener('input', () => {
@@ -326,10 +344,93 @@ function buildFields() {
     });
     input.addEventListener('change', () => { updateVisibility(); if (f.key === 'AI_PROVIDER' || f.key === 'TTS_PROVIDER') loadDiag(); });
     if (f.key === 'OLLAMA_MODEL') input.setAttribute('list', 'ollama-models');
+    if (f.key === 'CUSTOM_TTS_URL') $('f-voz').append(presetBox());
     $('f-' + f.group).append(wrap);
+    if (f.key === 'TTS_PROVIDER') { const info = document.createElement('div'); info.id = 'vinfo'; info.className = 'vinfo'; $('f-voz').append(info); }
   }
   updateVisibility();
   renderModels();
+}
+
+// ---------- voz: o que e cada provedor, vozes para escolher e modelos prontos da API personalizada
+const VOICE_INFO = {
+  sapi: ['Voz do Windows', 'grátis', 'Funciona offline, sem chave e sem instalar nada. Usa as vozes instaladas no Windows (ex.: Maria). Não clona voz.'],
+  openai: ['OpenAI', 'pago por uso', 'Vozes naturais e boas em português. Precisa de créditos na API da OpenAI (a assinatura do ChatGPT não vale).', 'https://platform.openai.com/api-keys'],
+  gemini: ['Google Gemini', 'plano grátis pequeno', '30 vozes que falam português. O plano grátis tem limite baixo de falas por dia: bom para testar.', 'https://aistudio.google.com/apikey'],
+  elevenlabs: ['ElevenLabs', 'grátis limitado, depois pago', 'A mais natural. Aceita uma voz clonada sua. O plano grátis não usa vozes da biblioteca da comunidade pela API.', 'https://elevenlabs.io/app/settings/api-keys'],
+  cartesia: ['Cartesia', 'pago por uso (tem teste grátis)', 'A que começa a falar mais rápido (ótima para live). Muitas vozes em português e clonagem de voz.', 'https://play.cartesia.ai/keys'],
+  fish: ['Fish Audio', 'pago por uso', 'Milhares de vozes feitas pela comunidade (personagens, narradores...) e clonagem de voz. Escolha qualquer voz do site colando o link dela.', 'https://fish.audio/app/api-keys'],
+  custom: ['Outra API', 'depende da API', 'Use qualquer API de voz por HTTP (Azure, Google Cloud, um servidor seu...). Comece por um modelo pronto e troque o que estiver em MAIÚSCULAS. A API precisa devolver WAV, PCM ou JSON com o áudio em base64 (MP3 não serve).'],
+  xtts: ['XTTS (local)', 'grátis, no seu PC', 'Clona uma voz de graça, mas é lenta sem placa NVIDIA e precisa instalar (docs/VOZ-LOCAL.md). Uso não comercial.'],
+  chatterbox: ['Chatterbox (local)', 'grátis, no seu PC', 'Clona uma voz de graça (licença MIT), mas é bem lenta sem placa NVIDIA e precisa instalar (docs/VOZ-LOCAL.md).'],
+};
+function renderVoiceInfo() {
+  const box = $('vinfo'); if (!box) return;
+  const [name, price, text, link] = VOICE_INFO[currentValue('TTS_PROVIDER')] || ['', '', ''];
+  const b = document.createElement('b'); b.textContent = name;
+  const tag = document.createElement('span'); tag.className = 'badge'; tag.textContent = price;
+  const p = document.createElement('div'); p.textContent = text;
+  box.replaceChildren(b, tag, p);
+  if (link) { const a = document.createElement('a'); a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '→ Gerar a chave'; box.append(a); }
+}
+
+const PRESETS = [
+  ['Compatível com OpenAI', { CUSTOM_TTS_URL: 'https://SEU-SERVIDOR/v1/audio/speech', CUSTOM_TTS_METHOD: 'POST', CUSTOM_TTS_VOICE: 'alloy',
+    CUSTOM_TTS_HEADERS: 'Authorization: Bearer {key}\nContent-Type: application/json',
+    CUSTOM_TTS_BODY: '{\n  "model": "tts-1",\n  "voice": "{voice}",\n  "input": "{text}",\n  "response_format": "wav"\n}', CUSTOM_TTS_FORMAT: 'audio' }],
+  ['Azure Speech', { CUSTOM_TTS_URL: 'https://brazilsouth.tts.speech.microsoft.com/cognitiveservices/v1', CUSTOM_TTS_METHOD: 'POST', CUSTOM_TTS_VOICE: 'pt-BR-FranciscaNeural',
+    CUSTOM_TTS_HEADERS: 'Ocp-Apim-Subscription-Key: {key}\nContent-Type: application/ssml+xml\nX-Microsoft-OutputFormat: riff-24khz-16bit-mono-pcm\nUser-Agent: Live3D',
+    CUSTOM_TTS_BODY: "<speak version='1.0' xml:lang='pt-BR'><voice name='{voice}'>{text}</voice></speak>", CUSTOM_TTS_FORMAT: 'audio' }],
+  ['Google Cloud TTS', { CUSTOM_TTS_URL: 'https://texttospeech.googleapis.com/v1/text:synthesize?key={key}', CUSTOM_TTS_METHOD: 'POST', CUSTOM_TTS_VOICE: 'pt-BR-Neural2-A',
+    CUSTOM_TTS_HEADERS: 'Content-Type: application/json',
+    CUSTOM_TTS_BODY: '{\n  "input": { "text": "{text}" },\n  "voice": { "languageCode": "pt-BR", "name": "{voice}" },\n  "audioConfig": { "audioEncoding": "LINEAR16", "sampleRateHertz": 24000 }\n}',
+    CUSTOM_TTS_FORMAT: 'json', CUSTOM_TTS_JSON_PATH: 'audioContent' }],
+  ['JSON com áudio em base64', { CUSTOM_TTS_URL: 'https://API.EXEMPLO.COM/tts', CUSTOM_TTS_METHOD: 'POST', CUSTOM_TTS_VOICE: '',
+    CUSTOM_TTS_HEADERS: 'Authorization: Bearer {key}\nContent-Type: application/json',
+    CUSTOM_TTS_BODY: '{\n  "text": "{text}",\n  "voice": "{voice}"\n}', CUSTOM_TTS_FORMAT: 'json', CUSTOM_TTS_JSON_PATH: 'audio' }],
+];
+function presetBox() {
+  const box = document.createElement('div'); box.className = 'field'; box.id = 'presets';
+  const l = document.createElement('label'); l.textContent = 'Modelos prontos';
+  const row = document.createElement('div'); row.className = 'row';
+  for (const [name, values] of PRESETS) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'sec'; b.textContent = name;
+    b.onclick = () => {
+      for (const [k, v] of Object.entries(values)) for (const i of inputsByKey[k] || []) i.value = v;
+      updateVisibility();
+      msg('voz', 'Modelo "' + name + '" preenchido. Troque o que estiver em MAIÚSCULAS, cole a chave e clique em Salvar e testar.', true);
+    };
+    row.append(b);
+  }
+  const h = document.createElement('div'); h.className = 'help'; h.textContent = 'Preenchem os campos abaixo com um exemplo que funciona. Nada é salvo até você clicar em Salvar.';
+  box.append(l, row, h);
+  return box;
+}
+
+async function showVoices(provider, key) {
+  if (!(await saveSettings('voz'))) return; // a lista usa a chave salva: salva antes o que foi digitado
+  const box = document.querySelector('.vlist[data-voices="' + key + '"]'); if (!box) return;
+  box.replaceChildren(document.createTextNode('Buscando as vozes...'));
+  let r;
+  try { r = await (await fetch('/api/voices?provider=' + provider)).json(); } catch { r = { ok: false, error: 'Não consegui falar com o servidor.' }; }
+  if (!r.ok) { box.replaceChildren(); const e = document.createElement('div'); e.className = 'msg bad'; e.textContent = 'Não consegui listar as vozes: ' + r.error; box.append(e); return; }
+  const input = inputsByKey[key][0];
+  const filter = document.createElement('input'); filter.placeholder = 'filtrar (' + r.voices.length + ' vozes)';
+  const chips = document.createElement('div'); chips.className = 'models';
+  const draw = () => {
+    const q = filter.value.toLowerCase();
+    chips.replaceChildren(...r.voices.filter((v) => !q || (v.name + ' ' + (v.info || '')).toLowerCase().includes(q)).slice(0, 150).map((v) => {
+      const c = document.createElement('span'); c.className = 'chip' + (input.value === v.id || input.value === v.name ? ' sel' : '');
+      c.textContent = v.name + ' '; if (v.info) { const s = document.createElement('small'); s.textContent = v.info; c.append(s); }
+      c.title = v.id;
+      c.onclick = () => { input.value = v.id; draw(); msg('voz', 'Voz escolhida: ' + v.name + '. Clique em Salvar e testar para ouvir.', true); };
+      return c;
+    }));
+  };
+  filter.oninput = draw;
+  const note = document.createElement('div'); note.className = 'help'; note.textContent = r.note || '';
+  box.replaceChildren(filter, note, chips);
+  draw();
 }
 
 // ---------- verificacao do que esta instalado / falta
@@ -455,7 +556,7 @@ async function testVoice() {
   if (!(await saveSettings('voz'))) return;
   msg('voz', 'Gerando a voz...', true);
   try {
-    const res = await post('/api/test/voice');
+    const res = await post('/api/test/voice', { text: $('vtext').value });
     if ((res.headers.get('content-type') || '').includes('json')) { const r = await res.json(); return msg('voz', 'Falhou: ' + r.error, false); }
     const url = URL.createObjectURL(await res.blob());
     msg('voz', 'Pronto em ' + res.headers.get('x-seconds') + ' s. Tocando...', true);

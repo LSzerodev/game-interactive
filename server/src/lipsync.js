@@ -166,4 +166,4 @@ function tidyWav(file, { tailMax = 0.4, tailGap = 0.6, longPause = 0.9, keepPaus
   return { before: round(duration), after: round(data.length / frameBytes / wav.rate) };
 }
 
-module.exports = { analyzeWav, readWav, tidyWav };
+module.exports = { analyzeWav, readWav, toMono, tidyWav };

@@ -50,6 +50,26 @@ module.exports = {
   ELEVENLABS_VOICE_ID: env('ELEVENLABS_VOICE_ID', '21m00Tcm4TlvDq8ikWAM'),
   // flash: ~4x mais rapido para comecar a falar (o multilingual_v2 soa um pouco mais natural)
   ELEVENLABS_MODEL: env('ELEVENLABS_MODEL', 'eleven_flash_v2_5'),
+  // Cartesia (play.cartesia.ai). Voz vazia = a primeira voz em portugues.
+  CARTESIA_API_KEY: env('CARTESIA_API_KEY'),
+  CARTESIA_VOICE_ID: env('CARTESIA_VOICE_ID'),
+  CARTESIA_MODEL: env('CARTESIA_MODEL', 'sonic-3.6'),
+  CARTESIA_VERSION: env('CARTESIA_VERSION', '2026-08-14'),
+  // Fish Audio (fish.audio). Voz vazia = a voz em portugues mais usada.
+  FISH_API_KEY: env('FISH_API_KEY'),
+  FISH_VOICE_ID: env('FISH_VOICE_ID'),
+  FISH_MODEL: env('FISH_MODEL', 's2.1-pro'),
+  FISH_LATENCY: env('FISH_LATENCY', 'balanced'),
+  // API de voz personalizada (montada pelo painel). {text}, {voice} e {key} sao trocados na hora.
+  CUSTOM_TTS_URL: env('CUSTOM_TTS_URL'),
+  CUSTOM_TTS_METHOD: env('CUSTOM_TTS_METHOD', 'POST').toUpperCase(),
+  CUSTOM_TTS_API_KEY: env('CUSTOM_TTS_API_KEY'),
+  CUSTOM_TTS_VOICE: env('CUSTOM_TTS_VOICE'),
+  CUSTOM_TTS_HEADERS: env('CUSTOM_TTS_HEADERS', 'Authorization: Bearer {key}').replace(/\\n/g, '\n'),
+  CUSTOM_TTS_BODY: env('CUSTOM_TTS_BODY', '{\n  "text": "{text}",\n  "voice": "{voice}"\n}').replace(/\\n/g, '\n'),
+  CUSTOM_TTS_FORMAT: env('CUSTOM_TTS_FORMAT', 'auto').toLowerCase(),
+  CUSTOM_TTS_JSON_PATH: env('CUSTOM_TTS_JSON_PATH', 'audio'),
+  CUSTOM_TTS_SAMPLE_RATE: Number(env('CUSTOM_TTS_SAMPLE_RATE', '24000')),
   TTS_PROVIDER: env('TTS_PROVIDER', 'sapi').toLowerCase(),
   SAPI_VOICE: env('SAPI_VOICE', 'Maria'),
   XTTS_URL: env('XTTS_URL', 'http://127.0.0.1:8020'),
